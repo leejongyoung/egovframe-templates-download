@@ -2,7 +2,7 @@ name: Java template builds
 
 on:
   push:
-    branches: [main, 'ci/**']
+    branches: [main, 'ci/**', experiment/spring7-boot4]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -11,6 +11,30 @@ permissions:
   contents: read
 
 jobs:
+  boot-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [17, 21, 25]
+        boot: ['4.1.4', '4.2.1']
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: scripts/boot-web.py
+      - name: Download the published Boot Web project
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --pattern egovframe-boot-web.zip
+      - run: bash scripts/test-boot-web.sh egovframe-boot-web.zip ${{ matrix.boot }}
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 35
