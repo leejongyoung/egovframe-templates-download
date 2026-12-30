@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: leejongyoung/egovframe-eclipse-plugins
-          ref: f43af606d5ab955b65f9c3f03a5027719614c1fb
+          ref: f5f579c9f03fbbf29b735b9bf372ff4fae1648cf
           path: generators
           persist-credentials: false
           sparse-checkout: |
@@ -76,7 +76,28 @@ jobs:
           cache-disabled: true
       - name: Verify MSA portal services
         if: matrix.family == 'portal'
-        run: python3 generators/.github/ci/boot_msa.py ${{ matrix.boot }} archives --portal-menu
+        run: |
+          command -v htpasswd || (sudo apt-get update && sudo apt-get install -y apache2-utils)
+          python3 generators/.github/ci/boot_msa.py ${{ matrix.boot }} archives --portal-menu
+      - uses: actions/setup-node@v5
+        if: matrix.family == 'portal' && matrix.java == 17 && matrix.boot == '4.2.1'
+        with:
+          node-version: '24.24.0'
+      - name: Build the role-aware admin home from the release ZIP
+        if: matrix.family == 'portal' && matrix.java == 17 && matrix.boot == '4.2.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_ID: '1'
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --dir frontend --pattern egovframe-msa-portal-frontend.zip
+          (cd frontend && sha256sum --check --ignore-missing ../scripts/v4.3.2.sha256)
+          unzip -q frontend/egovframe-msa-portal-frontend.zip 'admin/*'
+          cp scripts/admin-home.tsx admin/src/pages/index.tsx
+          cd admin
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          npm run build
       - uses: actions/checkout@v5
         if: matrix.family == 'war'
         with:

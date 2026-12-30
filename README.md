@@ -14,16 +14,18 @@ VS Code의 eGovFrame VSCode Initializr 확장을 위한 eGovFrame 프로젝트 �
 
 개인 포크의 `experiment/spring7-boot4`에서 [Java template builds](.github/workflows/java-templates.yml)를 실행하세요. 기존 `v4.3.2` 태그와 배포 ZIP은 바꾸지 않습니다. [SHA-256 목록](scripts/v4.3.2.sha256)으로 원본을 확인하고 기존 Spring 조합에서 Java 17 빌드를 먼저 검사합니다.
 
-Java 프로젝트 ZIP 18종은 별도 사본에서 Boot 4.1.4와 4.2.1로 빌드해 실행합니다. JDK 17·21·25 모두 컴파일 대상은 17입니다. 두 프런트엔드 ZIP은 Java 프로젝트가 아니므로 CI에서는 원본만 확인합니다. 정식 지원 조합은 아닙니다.
+Java 프로젝트 ZIP 18종은 별도 사본에서 Boot 4.1.4와 4.2.1로 빌드해 실행합니다. JDK 17·21·25 모두 컴파일 대상은 17입니다. 두 프런트엔드 ZIP은 원본을 확인하고 MSA 관리자 화면은 Node.js 24에서 별도로 빌드합니다. 정식 지원 조합은 아닙니다.
 
 ### MSA 사용자 포털 로그인 화면
 
-빈 H2에서는 사이트의 공개 메뉴 권한을 찾지 못해 로그인 화면이 로딩 상태에 머뭅니다. 개별 기동 검사에 이어 `--portal-menu`로 [공식 초기 SQL](https://github.com/eGovFramework/egovframe-msa-edu/blob/e7549c2fb267a354fd86977973d1b19b55db7efb/docker-compose/mysql/msaportal.sql)을 격리한 MySQL에 적용하고 Gateway·사용자·게시판·포털을 연결합니다. 사이트 3·2의 공개 메뉴와 게시판 링크, 관리 목록의 비로그인 접근 거부를 확인합니다.
+빈 H2에서는 공개 메뉴 권한을 찾지 못해 로그인 화면이 로딩 상태에 머뭅니다. `--portal-menu`는 개별 기동 검사에 이어 [공식 초기 SQL](https://github.com/eGovFramework/egovframe-msa-edu/tree/e7549c2fb267a354fd86977973d1b19b55db7efb/docker-compose/mysql) 두 개를 격리한 MySQL에 적용하고 9개 서비스를 연결합니다. 사이트 3·2의 공개 메뉴와 게시판 링크, 비로그인 접근 거부, 세 역할의 메뉴와 권한을 확인합니다. 교육 예약은 RabbitMQ 결과 수신부터 승인 내역 조회·취소·재고 복구까지 검사합니다.
 
-브라우저 확인에는 Python 3.11 이상·Gradle 9.9.4·Docker·Node 24.22 이상이 필요합니다. 저장소 루트의 새 작업 경로에서 실행하세요.
+브라우저 확인에는 Python 3.11 이상·Gradle 9.9.4·Docker·`htpasswd`(Ubuntu의 `apache2-utils`)·Node.js 24.24.0이 필요합니다. 새로 복제한 저장소 루트에서 실행하세요.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/f43af606d5ab955b65f9c3f03a5027719614c1fb/.github/ci/boot_msa.py -o boot_msa.py
+for file in boot_msa.py portal_stack.py ReserveItemClientConfig.java; do
+  curl -fsSL "https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/f5f579c9f03fbbf29b735b9bf372ff4fae1648cf/.github/ci/$file" -o "$file"
+done
 gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --pattern 'egovframe-msa-portal-*.zip' --dir archives
 (cd archives && sha256sum --check --ignore-missing ../scripts/v4.3.2.sha256)
 python3 boot_msa.py 4.2.1 archives --serve-portal 8000
@@ -40,7 +42,22 @@ npm run build
 npm run start -- --hostname 127.0.0.1
 ```
 
-`http://127.0.0.1:3000/auth/login`에서 로그인 폼이 표시되고 알림마당이 `/board/normal/1`로 이동하는지 확인하세요. 첫 터미널에서 Enter를 누르면 서비스와 임시 DB가 종료됩니다. 기존 DB에 초기 SQL을 직접 실행하지 마세요.
+`http://127.0.0.1:3000/auth/login`에서 일반 사용자로 로그인하면 마이페이지가 표시됩니다. 임시 계정은 첫 터미널에 표시된 파일에서 확인하세요. 기존 DB에 초기 SQL을 직접 실행하지 마세요.
+
+관리자 포털은 별도 터미널에서 저장소 루트를 기준으로 실행하세요. 배포 원본은 [내부 사용자의 첫 화면에 404를 표시합니다](https://github.com/eGovFramework/egovframe-templates-download/issues/6). 아래 명령은 압축을 푼 사본에서만 첫 화면을 변경합니다.
+
+```sh
+unzip -q archives/egovframe-msa-portal-frontend.zip 'admin/*'
+cp scripts/admin-home.tsx admin/src/pages/index.tsx
+cd admin
+npm ci --ignore-scripts
+export PORT=3001 PROXY_HOST=http://127.0.0.1:3001 SERVER_API_URL=http://127.0.0.1:8000 SITE_ID=1
+npm run typecheck
+npm run build
+npx --no-install next start --hostname 127.0.0.1 --port 3001
+```
+
+`http://127.0.0.1:3001/auth/login`에서 내부 사용자로 로그인하면 게시판 관리가 열립니다. 로그아웃 후 관리자로 로그인하면 접속통계가 열리고 설정관리에서 권한 관리를 선택할 수 있습니다. 확인 후 두 프런트엔드를 종료하고 첫 터미널에서 Enter를 누르면 백엔드와 임시 MySQL·RabbitMQ, 계정 파일이 삭제됩니다.
 
 ## JDK 25에서 4.3.2 예제 빌드
 
