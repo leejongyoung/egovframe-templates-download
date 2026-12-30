@@ -14,7 +14,33 @@ VS Code의 eGovFrame VSCode Initializr 확장을 위한 eGovFrame 프로젝트 �
 
 개인 포크의 `experiment/spring7-boot4`에서 [Java template builds](.github/workflows/java-templates.yml)를 실행하세요. 기존 `v4.3.2` 태그와 배포 ZIP은 바꾸지 않습니다. [SHA-256 목록](scripts/v4.3.2.sha256)으로 원본을 확인하고 기존 Spring 조합에서 Java 17 빌드를 먼저 검사합니다.
 
-Java 프로젝트 ZIP 18종은 별도 사본에서 Boot 4.1.4와 4.2.1로 빌드해 실행합니다. JDK 17·21·25 모두 컴파일 대상은 17입니다. 두 프런트엔드 ZIP은 Java 프로젝트가 아니므로 원본만 확인합니다. MSA 검사는 개별 서비스의 기동과 HTTP 응답을 확인하며 외부 연동 전체를 보장하지 않습니다. 정식 지원 조합은 아닙니다.
+Java 프로젝트 ZIP 18종은 별도 사본에서 Boot 4.1.4와 4.2.1로 빌드해 실행합니다. JDK 17·21·25 모두 컴파일 대상은 17입니다. 두 프런트엔드 ZIP은 Java 프로젝트가 아니므로 CI에서는 원본만 확인합니다. 정식 지원 조합은 아닙니다.
+
+### MSA 사용자 포털 로그인 화면
+
+빈 H2에서는 사이트의 공개 메뉴 권한을 찾지 못해 로그인 화면이 로딩 상태에 머뭅니다. 개별 기동 검사에 이어 `--portal-menu`로 [공식 초기 SQL](https://github.com/eGovFramework/egovframe-msa-edu/blob/e7549c2fb267a354fd86977973d1b19b55db7efb/docker-compose/mysql/msaportal.sql)을 격리한 MySQL에 적용하고 Gateway·사용자·게시판·포털을 연결합니다. 사이트 3·2의 공개 메뉴와 게시판 링크, 관리 목록의 비로그인 접근 거부를 확인합니다.
+
+브라우저 확인에는 Python 3.11 이상·Gradle 9.9.4·Docker·Node 24.22 이상이 필요합니다. 저장소 루트의 새 작업 경로에서 실행하세요.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/f43af606d5ab955b65f9c3f03a5027719614c1fb/.github/ci/boot_msa.py -o boot_msa.py
+gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --pattern 'egovframe-msa-portal-*.zip' --dir archives
+(cd archives && sha256sum --check --ignore-missing ../scripts/v4.3.2.sha256)
+python3 boot_msa.py 4.2.1 archives --serve-portal 8000
+```
+
+검사 완료 후 같은 경로에서 다른 터미널로 프런트엔드를 시작하세요.
+
+```sh
+unzip -q archives/egovframe-msa-portal-frontend.zip 'portal/*'
+cd portal
+npm ci --ignore-scripts
+export PORT=3000 PROXY_HOST=http://127.0.0.1:3000 SERVER_API_URL=http://127.0.0.1:8000 SITE_ID=3
+npm run build
+npm run start -- --hostname 127.0.0.1
+```
+
+`http://127.0.0.1:3000/auth/login`에서 로그인 폼이 표시되고 알림마당이 `/board/normal/1`로 이동하는지 확인하세요. 첫 터미널에서 Enter를 누르면 서비스와 임시 DB가 종료됩니다. 기존 DB에 초기 SQL을 직접 실행하지 마세요.
 
 ## JDK 25에서 4.3.2 예제 빌드
 

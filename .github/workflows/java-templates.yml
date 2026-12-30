@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: leejongyoung/egovframe-eclipse-plugins
-          ref: 55032f6a554b97935764fbbd34f42cab61f9aad0
+          ref: f43af606d5ab955b65f9c3f03a5027719614c1fb
           path: generators
           persist-credentials: false
           sparse-checkout: |
@@ -76,7 +76,7 @@ jobs:
           cache-disabled: true
       - name: Verify MSA portal services
         if: matrix.family == 'portal'
-        run: python3 generators/.github/ci/boot_msa.py ${{ matrix.boot }} archives
+        run: python3 generators/.github/ci/boot_msa.py ${{ matrix.boot }} archives --portal-menu
       - uses: actions/checkout@v5
         if: matrix.family == 'war'
         with:
