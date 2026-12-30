@@ -24,13 +24,15 @@ Java 프로젝트 ZIP 18종은 별도 사본에서 Boot 4.1.4와 4.2.1로 빌드
 
 최초 메시지를 보내기 전 신청 서비스가 중단된 경우와 재고 저장 전후에 MySQL이 중단된 경우도 검사합니다. 같은 임시 볼륨으로 MySQL을 재시작해 재신청 없이 원래 예약 ID로 승인되고 취소하면 재고가 복구되는지 확인합니다.
 
-장기 중단 검사에서는 MySQL 복구 후 신청·재고 결과 실패 큐에서 각각 한 건을 원래 큐로 재전송합니다. 저장소 유실 검사에서는 앱과 저장소를 종료하고 MySQL·RabbitMQ를 함께 백업합니다. 원본 임시 볼륨 두 개를 삭제하고 새 볼륨에 복원한 뒤 기존 승인 유지와 대기 건 처리를 확인합니다. 운영 환경의 자동 재처리나 백업 시점 이후의 변경분 복구는 포함하지 않습니다.
+장기 중단 검사에서는 MySQL 복구 후 신청·재고 결과 실패 큐에서 각각 한 건을 원래 큐로 재전송합니다. 저장소 유실 검사에서는 앱과 저장소를 종료하고 MySQL·RabbitMQ를 함께 백업합니다. 원본 임시 볼륨 두 개를 삭제하고 새 볼륨에 복원한 뒤 기존 승인 유지와 대기 건 처리를 확인합니다.
+
+온라인 백업 검사에서는 서비스 가동 중에도 예약이 승인되는지 확인합니다. MySQL 변경 로그를 지정한 시점까지만 적용한 뒤 별도로 기록한 RabbitMQ 신청 중 대기 건만 재전송합니다. 해당 시점 이후의 취소가 제외되는지도 검사합니다. 임시 Docker 네트워크와 볼륨을 사용하며 운영 환경의 자동 복구나 전체 브로커 복제를 포함하지 않습니다.
 
 브라우저 확인에는 Python 3.11 이상·Gradle 9.9.4·Docker·`patch`·`htpasswd`(Ubuntu의 `apache2-utils`)·Node.js 24.24.0이 필요합니다. 아래의 `--serve-portal`에서는 서비스를 강제 종료하지 않습니다. 새로 복제한 저장소 루트에서 실행하세요.
 
 ```sh
-for file in boot_msa.py portal_stack.py portal_recovery.py portal_disaster.py ReplayReservations.java reservation.patch ReserveItemClientConfig.java ReservationOutbox.java; do
-  curl -fsSL "https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/e20fa4bdf9d9f67e27036e4924dc97465bc3fc03/.github/ci/$file" -o "$file"
+for file in boot_msa.py portal_stack.py portal_recovery.py portal_disaster.py portal_online.py ReplayReservations.java reservation.patch ReserveItemClientConfig.java ReservationOutbox.java; do
+  curl -fsSL "https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/365810f2f74256a4080001ce434bccce3aec8d50/.github/ci/$file" -o "$file"
 done
 gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --pattern 'egovframe-msa-portal-*.zip' --dir archives
 (cd archives && sha256sum --check --ignore-missing ../scripts/v4.3.2.sha256)
