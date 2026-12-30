@@ -10,6 +10,12 @@ VS Code의 eGovFrame VSCode Initializr 확장을 위한 eGovFrame 프로젝트 �
 
 - `v4.3.2`
 
+## Spring Boot 4 이행 시험
+
+개인 포크의 `experiment/spring7-boot4`에서 [Java template builds](.github/workflows/java-templates.yml)를 실행하세요. 기존 `v4.3.2` 태그와 배포 ZIP은 바꾸지 않습니다. [SHA-256 목록](scripts/v4.3.2.sha256)으로 원본을 확인하고 기존 Spring 조합에서 Java 17 빌드를 먼저 검사합니다.
+
+Java 프로젝트 ZIP 18종은 별도 사본에서 Boot 4.1.4와 4.2.1로 빌드해 실행합니다. JDK 17·21·25 모두 컴파일 대상은 17입니다. 두 프런트엔드 ZIP은 Java 프로젝트가 아니므로 원본만 확인합니다. MSA 검사는 개별 서비스의 기동과 HTTP 응답을 확인하며 외부 연동 전체를 보장하지 않습니다. 정식 지원 조합은 아닙니다.
+
 ## JDK 25에서 4.3.2 예제 빌드
 
 배포 ZIP은 변경하지 않습니다. 아래 명령은 새로 생성한 프로젝트에서 실행합니다. `TOOLS`는 이 저장소의 `scripts` 절대 경로이고 `JAVA_HOME`은 JDK 25입니다.

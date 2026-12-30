@@ -11,9 +11,104 @@ permissions:
   contents: read
 
 jobs:
-  boot-web:
+  archives:
+    needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [17, 21, 25]
+        boot: ['4.1.4', '4.2.1']
+        family: [projects, portal, war]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Reuse the exact generators tested against the Eclipse templates.
+      - uses: actions/checkout@v5
+        with:
+          repository: leejongyoung/egovframe-eclipse-plugins
+          ref: 185bae363410e7cf7b0bc5e333a952dc30033219
+          path: generators
+          persist-credentials: false
+          sparse-checkout: |
+            .github/ci
+            egovframework.dev.imp.ide/examples
+            egovframework.mdev.imp.ide/examples
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Download and verify the selected release archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAMILY: ${{ matrix.family }}
+        run: |
+          case "$FAMILY" in
+            projects) patterns=('egovframe-boot-batch-*.zip' egovframe-boot-web.zip egovframe-boot-simple-backend.zip egovframe-mobile-deviceapi.zip) ;;
+            portal) patterns=(egovframe-msa-portal-backend.zip) ;;
+            war) patterns=('egovframe-template-*.zip' egovframe-mobile-common-components.zip egovframe-mobile-web.zip egovframe-web.zip) ;;
+          esac
+          gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --dir archives "${patterns[@]/#/--pattern=}"
+          (cd archives && sha256sum --check --ignore-missing ../scripts/v4.3.2.sha256)
+      - uses: actions/checkout@v5
+        if: matrix.family != 'portal'
+        with:
+          repository: leejongyoung/egovframe-runtime
+          ref: 4659a6d58c5c611f1f1fb699233a73947e6475cb
+          path: runtime
+          persist-credentials: false
+          sparse-checkout: Batch/org.egovframe.rte.bat.core
+      - name: Verify Web, Batch, Simple Backend and Device API
+        if: matrix.family == 'projects'
+        env:
+          BOOT: ${{ matrix.boot }}
+        run: |
+          bash scripts/test-boot-web.sh archives/egovframe-boot-web.zip "$BOOT"
+          python3 generators/.github/ci/test-boot-batch.py "$BOOT" runtime --archives archives
+          python3 generators/.github/ci/boot_simple.py "$BOOT" archives/egovframe-boot-simple-backend.zip
+          python3 generators/.github/ci/boot_mobile.py "$BOOT" archives/egovframe-mobile-deviceapi.zip
+      - uses: gradle/actions/setup-gradle@v5
+        if: matrix.family == 'portal'
+        with:
+          gradle-version: '9.9.4'
+          cache-disabled: true
+      - name: Verify MSA portal services
+        if: matrix.family == 'portal'
+        run: python3 generators/.github/ci/boot_msa.py ${{ matrix.boot }} archives
+      - uses: actions/checkout@v5
+        if: matrix.family == 'war'
+        with:
+          repository: leejongyoung/egovframe-runtime
+          ref: b033e1ff9e2c4bd3bc8d1f30d765c50d9287d3f7
+          path: security-runtime
+          persist-credentials: false
+          sparse-checkout: Foundation/org.egovframe.rte.fdl.security
+      - name: Verify classic and mobile WARs
+        if: matrix.family == 'war'
+        env:
+          ECLIPSE_PLUGINS: ${{ github.workspace }}/generators
+          EGOV_RUNTIME: ${{ github.workspace }}/runtime
+          EGOV_SECURITY_RUNTIME: ${{ github.workspace }}/security-runtime
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mariadb-server mariadb-client
+          python3 generators/.github/ci/boot_war.py ${{ matrix.boot }} archives
+
+  boot-common:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      rabbit:
+        image: rabbitmq:3.13-management
+        ports: ['5672/tcp']
+        options: --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 10s --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ['6379/tcp']
+        options: --health-cmd 'redis-cli ping' --health-interval 5s --health-retries 10
     strategy:
       fail-fast: false
       matrix:
@@ -28,12 +123,15 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
           cache: maven
-          cache-dependency-path: scripts/boot-web.py
-      - name: Download the published Boot Web project
+          cache-dependency-path: scripts/boot_common.py
+      - name: Verify the eleven MSA Common Components applications
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --pattern egovframe-boot-web.zip
-      - run: bash scripts/test-boot-web.sh egovframe-boot-web.zip ${{ matrix.boot }}
+          RABBITMQ_PORT: ${{ job.services.rabbit.ports['5672'] }}
+          REDIS_PORT: ${{ job.services.redis.ports['6379'] }}
+        run: |
+          gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --pattern egovframe-msa-common-components.zip
+          python3 scripts/boot_common.py ${{ matrix.boot }} egovframe-msa-common-components.zip
 
   build:
     runs-on: ubuntu-latest
@@ -63,6 +161,7 @@ jobs:
         run: |
           gh release download v4.3.2 -R eGovFramework/egovframe-templates-download \
             --pattern '*.zip' --pattern '*-pom.xml' --dir archives
+          (cd archives && sha256sum --check ../scripts/v4.3.2.sha256)
       - name: Build Maven templates
         if: matrix.build == 'maven'
         run: |
@@ -78,9 +177,14 @@ jobs:
           if [[ '${{ matrix.java }}' == 25 ]]; then
             python3 scripts/prepare-maven.py egovframe-*/pom.xml egovframe-msa-common-components/*/pom.xml
           fi
+          # First establish a Java 17 checkpoint with the original Spring parents.
+          compiler=()
+          if [[ '${{ matrix.java }}' == 17 ]]; then
+            compiler=(-Djava.version=17 -Dmaven.compiler.release=17)
+          fi
           for pom in egovframe-*/pom.xml; do
             echo "::group::$pom"
-            mvn -B -ntp -f "$pom" verify -DskipTests=false
+            mvn -B -ntp -f "$pom" verify -DskipTests=false "${compiler[@]}"
             echo '::endgroup::'
           done
       - name: Run packaged batch jobs and verify the exported customer credits
@@ -116,6 +220,9 @@ jobs:
           cmd=(bash gradlew)
           if [[ '${{ matrix.java }}' == 25 ]]; then
             cmd=(gradle -I "$PWD/scripts/jdk25.gradle")
+          elif [[ '${{ matrix.java }}' == 17 ]]; then
+            echo 'allprojects { tasks.withType(JavaCompile).configureEach { options.release = 17 } }' > release17.gradle
+            cmd+=( -I "$PWD/release17.gradle" )
           fi
           for service in backend/*/build.gradle; do
             echo "::group::$service"
@@ -126,3 +233,27 @@ jobs:
             )
             echo '::endgroup::'
           done
+      - name: Check Java 17 classes before replacing the Spring dependencies
+        if: matrix.java == 17
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          if os.environ['BUILD'] == 'gradle':
+              outputs = [p.parent / 'build/classes/java/main' for p in Path('backend').glob('*/build.gradle')]
+          else:
+              outputs = [p.parent / 'target/classes' for p in Path('.').glob('egovframe-*/pom.xml')
+                         if p.parent.name != 'egovframe-msa-common-components']
+              outputs.extend(p.parent / 'target/classes' for p in Path('egovframe-msa-common-components').glob('*/pom.xml'))
+          for directory in outputs:
+              classes = list(directory.rglob('*.class'))
+              if not classes:
+                  raise SystemExit(f'No application classes in {directory}')
+              for path in classes:
+                  with path.open('rb') as stream:
+                      if int.from_bytes(stream.read(8)[6:], 'big') != 61:
+                          raise SystemExit(f'Not Java 17: {path}')
+              print(f'{directory}: Java 17')
+          PY
