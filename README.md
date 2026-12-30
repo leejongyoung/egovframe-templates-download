@@ -20,11 +20,13 @@ Java 프로젝트 ZIP 18종은 별도 사본에서 Boot 4.1.4와 4.2.1로 빌드
 
 빈 H2에서는 공개 메뉴 권한을 찾지 못해 로그인 화면이 로딩 상태에 머뭅니다. `--portal-menu`는 개별 기동 검사에 이어 [공식 초기 SQL](https://github.com/eGovFramework/egovframe-msa-edu/tree/e7549c2fb267a354fd86977973d1b19b55db7efb/docker-compose/mysql) 두 개를 격리한 MySQL에 적용하고 9개 서비스를 연결합니다. 사이트 3·2의 공개 메뉴와 게시판 링크, 비로그인 접근 거부, 세 역할의 메뉴와 권한을 확인합니다. 교육 예약은 RabbitMQ 결과 수신부터 승인 내역 조회·취소·재고 복구까지 검사합니다.
 
-브라우저 확인에는 Python 3.11 이상·Gradle 9.9.4·Docker·`htpasswd`(Ubuntu의 `apache2-utils`)·Node.js 24.24.0이 필요합니다. 새로 복제한 저장소 루트에서 실행하세요.
+`--portal-menu`는 동시 신청(재고 10개에 6개씩 두 건), 동시 취소, 승인·거절 메시지 재전달을 검사합니다. 물품 서비스 강제 종료와 RabbitMQ 재시작 뒤 재신청 없이 한 번만 차감되는지도 확인합니다. 검사는 임시 환경과 Boot 4 생성 사본에서만 실행하며 배포 ZIP은 변경하지 않습니다.
+
+브라우저 확인에는 Python 3.11 이상·Gradle 9.9.4·Docker·`patch`·`htpasswd`(Ubuntu의 `apache2-utils`)·Node.js 24.24.0이 필요합니다. 아래의 `--serve-portal`에서는 서비스를 강제 종료하지 않습니다. 새로 복제한 저장소 루트에서 실행하세요.
 
 ```sh
-for file in boot_msa.py portal_stack.py ReserveItemClientConfig.java; do
-  curl -fsSL "https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/f5f579c9f03fbbf29b735b9bf372ff4fae1648cf/.github/ci/$file" -o "$file"
+for file in boot_msa.py portal_stack.py portal_recovery.py reservation.patch ReserveItemClientConfig.java; do
+  curl -fsSL "https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/55d5a1bb82f4bfd21cbc9ff95505136bdec8ca0a/.github/ci/$file" -o "$file"
 done
 gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --pattern 'egovframe-msa-portal-*.zip' --dir archives
 (cd archives && sha256sum --check --ignore-missing ../scripts/v4.3.2.sha256)
