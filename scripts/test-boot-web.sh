@@ -24,6 +24,9 @@ python3 scripts/boot-web.py "$archive" "$work/web" "$boot"
     sleep 1
   done
   base=http://127.0.0.1:${port:?Missing Tomcat port}
+  # Tomcat can accept connections before Spring publishes ApplicationReadyEvent.
+  curl -fsS --retry 5 --retry-delay 1 --max-time 10 "$base/actuator/health/readiness" -o readiness.json
+  grep -F '"status":"UP"' readiness.json
   curl -fsS --max-time 15 "$base/actuator/health" | grep -F '"status":"UP"'
   curl -fsS --max-time 15 "$base/" | grep -E 'SAMPLE-[0-9]{5}' > first
   curl -fsS --max-time 15 -d 'pageIndex=2' "$base/egovSampleList.do" | grep -E 'SAMPLE-[0-9]{5}' > second
