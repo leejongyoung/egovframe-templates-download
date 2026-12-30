@@ -114,6 +114,15 @@ def migrate_pom(path, boot):
                 processor.find('artifactId', NS).text = group.text + '-api'
                 processor.find('version', NS).text = '${' + group.text.replace('.', '-') + '.version}'
         compiler.remove(compiler.find('compilerArgs', NS))
+    elif deps.find("dependency[artifactId='lombok']", NS) is not None:
+        # Java 23+ needs an explicit processor path even without Querydsl.
+        plugin = element(project.find('build/plugins', NS), 'plugin')
+        element(plugin, 'artifactId', 'maven-compiler-plugin')
+        paths = element(element(plugin, 'configuration'), 'annotationProcessorPaths')
+        processor = element(paths, 'path')
+        element(processor, 'groupId', 'org.projectlombok')
+        element(processor, 'artifactId', 'lombok')
+        element(processor, 'version', '${lombok.version}')
     ET.indent(tree, space='    ')
     tree.write(path, encoding='utf-8', xml_declaration=True)
 

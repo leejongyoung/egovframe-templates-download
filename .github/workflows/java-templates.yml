@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: leejongyoung/egovframe-eclipse-plugins
-          ref: 185bae363410e7cf7b0bc5e333a952dc30033219
+          ref: 55032f6a554b97935764fbbd34f42cab61f9aad0
           path: generators
           persist-credentials: false
           sparse-checkout: |
@@ -108,7 +108,7 @@ jobs:
       redis:
         image: redis:7-alpine
         ports: ['6379/tcp']
-        options: --health-cmd 'redis-cli ping' --health-interval 5s --health-retries 10
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
     strategy:
       fail-fast: false
       matrix:
