@@ -63,9 +63,14 @@ def verify_batch(page, source):
     expect(page.get_by_role('cell', name=job, exact=True)).to_be_visible()
     job_result = page.locator('tr:has(td > b)').filter(has_text='종료시 상태(exitStatus)')
     expect(job_result.locator('td').last).to_have_text('COMPLETED')
-    steps = page.locator('table').filter(has=page.get_by_role('columnheader', name='Read Count', exact=True))
-    cells = steps.locator('tr:has(td) td').all_inner_texts()
-    assert cells[2:8] == ['4', '4', '0', '0', '0', '0'] and cells[-2:] == ['0', 'COMPLETED'], cells
+    steps = page.locator('table:has(th:text-is("Read Count"))')
+    expect(steps).to_be_visible()
+    columns = steps.locator('th').all_text_contents()
+    cells = steps.locator('td').all_text_contents()
+    step = dict(zip(columns, cells, strict=True))
+    assert step['Read Count'] == step['Write Count'] == '4', step
+    assert step['Total Skip Count'] == step['Rollback Count'] == '0', step
+    assert step['종료시 상태(exitStatus)'] == 'COMPLETED', step
     with Path('target/outputs/csvOutput.csv').open(encoding='utf-8', newline='') as stream:
         rows = [(customer, Decimal(credit)) for customer, credit in csv.reader(stream)]
     expected = [(f'customer{i}', value + 5) for i, value in enumerate(credits, 1)]
