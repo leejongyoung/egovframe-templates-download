@@ -39,7 +39,7 @@ Java 프로젝트 ZIP 18종은 별도 사본에서 Boot 4.1.4와 4.2.1로 빌드
 
 ```sh
 for file in boot_msa.py portal_stack.py portal_recovery.py portal_disaster.py portal_online.py portal_cluster.py ReplayReservations.java QuorumProbe.java reservation.patch ReserveItemClientConfig.java ReservationOutbox.java; do
-  curl -fsSL "https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/4e86050b3f5fc0738a74374f1824dc869eb6e0d3/.github/ci/$file" -o "$file"
+  curl -fsSL "https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/9e599af332fdb7a0a40aeec563d6c0a482c2444e/.github/ci/$file" -o "$file"
 done
 gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --pattern 'egovframe-msa-portal-*.zip' --dir archives
 (cd archives && sha256sum --check --ignore-missing ../scripts/v4.3.2.sha256)
