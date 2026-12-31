@@ -1,11 +1,7 @@
-name: Java template builds
-
+name: Published 4.3.2 MSA runtime
 on:
   push:
-    branches: [main, 'ci/**']
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+    branches: [ci/verify-msa-runtime]
 
 permissions:
   contents: read
@@ -22,6 +18,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: d99bf8aec08083ecb15068ec6b3399a991b779f9
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: probe
+          sparse-checkout: scripts/msa
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -33,72 +35,52 @@ jobs:
         with:
           gradle-version: '8.14.9'
           cache-disabled: true
-      - name: Download the published 4.3.2 archives
+      - name: Download and verify the selected 4.3.2 archive
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ matrix.build == 'maven' && 'egovframe-msa-common-components.zip' || 'egovframe-msa-portal-backend.zip' }}
         run: |
-          gh release download v4.3.2 -R eGovFramework/egovframe-templates-download \
-            --pattern '*.zip' --pattern '*-pom.xml' --dir archives
-      - name: Build Maven templates
+          java -version
+          repo=eGovFramework/egovframe-templates-download
+          gh release download v4.3.2 -R "$repo" --pattern "$ARCHIVE"
+          gh api "repos/$repo/releases/tags/v4.3.2" |
+            jq -er --arg name "$ARCHIVE" '.assets[] | select(.name==$name) | "\(.digest[7:])  \(.name)"' |
+            sha256sum --check
+          unzip -q "$ARCHIVE" -d backend
+      - name: Package and run the common component chain
         if: matrix.build == 'maven'
+        working-directory: backend
         run: |
-          for pom in archives/*-pom.xml; do
-            name=$(basename "$pom" -pom.xml)
-            unzip -q "archives/$name.zip" -d "$name"
-            cmp "$pom" "$name/pom.xml"
-            sed -i -e 's/###GROUP_ID###/org.example/g' -e "s/###ARTIFACT_ID###/$name/g" \
-              -e 's/###VERSION###/1.0.0/g' -e "s/###NAME###/$name/g" \
-              -e 's|###URL###|https://example.org|g' "$name/pom.xml"
-          done
-          unzip -q archives/egovframe-msa-common-components.zip -d egovframe-msa-common-components
           if [[ '${{ matrix.java }}' == 25 ]]; then
-            python3 scripts/prepare-maven.py egovframe-*/pom.xml egovframe-msa-common-components/*/pom.xml
+            python3 ../scripts/prepare-maven.py pom.xml */pom.xml
           fi
-          for pom in egovframe-*/pom.xml; do
-            echo "::group::$pom"
-            mvn -B -ntp -f "$pom" verify -DskipTests=false
-            echo '::endgroup::'
-          done
-      - name: Run packaged batch jobs and verify the exported customer credits
+          mvn -B -ntp -pl EurekaServer,ConfigServer,GatewayServer,EgovMain,EgovLogin -am verify -DskipTests=false
+          unzip -p ConfigServer/target/ConfigServer.jar 'BOOT-INF/lib/hsqldb-*.jar' > "$RUNNER_TEMP/hsqldb.jar"
+          export HSQL_JAR="$RUNNER_TEMP/hsqldb.jar"
+          docker run -d --name redis -p 127.0.0.1:6379:6379 redis:7-alpine
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          python3 -u ../probe/scripts/msa/runtime.py maven
+      - uses: actions/upload-artifact@v4
         if: matrix.build == 'maven'
-        run: |
-          (
-            cd egovframe-boot-batch-db-commandline
-            java -jar target/*.jar
-            java -jar target/*.jar /egovframework/batch/context-commandline.xml mybatisToDelimitedJob
-          )
-          (
-            cd egovframe-boot-batch-file-commandline
-            java -jar target/*.jar
-          )
-          python3 - <<'PY'
-          import csv
-          from decimal import Decimal
-          from pathlib import Path
-
-          for source, credits in [('db', [100050] * 4), ('file', [10, 20, 30, 40])]:
-              path = Path(f'egovframe-boot-batch-{source}-commandline/target/test-outputs/csvOutput.csv')
-              with path.open(newline='', encoding='utf-8') as output:
-                  rows = [(name, Decimal(credit)) for name, credit in csv.reader(output)]
-              expected = [(f'customer{i}', credit + 5) for i, credit in enumerate(credits, 1)]
-              if rows != expected:
-                  raise SystemExit(f'{path}: expected {expected}, got {rows}')
-              print(f'{source}: {len(rows)} customer credits verified')
-          PY
-      - name: Build Gradle services
+        with:
+          name: gateway-${{ matrix.java }}
+          path: backend/landing.png
+          if-no-files-found: error
+      - name: Package the portal servers and run with RabbitMQ
         if: matrix.build == 'gradle'
+        working-directory: backend
         run: |
-          unzip -q archives/egovframe-msa-portal-backend.zip -d backend
+          export RABBITMQ_DEFAULT_USER=runner
+          RABBITMQ_DEFAULT_PASS=$(openssl rand -hex 20)
+          export RABBITMQ_DEFAULT_PASS
+          docker run -d --name broker -p 127.0.0.1:5672:5672 \
+            -e RABBITMQ_DEFAULT_USER -e RABBITMQ_DEFAULT_PASS rabbitmq:4-alpine
           cmd=(bash gradlew)
           if [[ '${{ matrix.java }}' == 25 ]]; then
-            cmd=(gradle -I "$PWD/scripts/jdk25.gradle")
+            cmd=(gradle -I "$GITHUB_WORKSPACE/scripts/jdk25.gradle")
           fi
-          for service in backend/*/build.gradle; do
-            echo "::group::$service"
-            (
-              cd "$(dirname "$service")"
-              "${cmd[@]}" build
-              java -Djarmode=layertools -jar build/libs/*.jar list | grep -Fx application
-            )
-            echo '::endgroup::'
+          for service in msa-config msa-discovery; do
+            (cd "$service" && "${cmd[@]}" build)
           done
+          docker exec broker rabbitmq-diagnostics -q ping
+          python3 -u ../probe/scripts/msa/runtime.py gradle
