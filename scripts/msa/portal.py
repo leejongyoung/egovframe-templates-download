@@ -20,7 +20,7 @@ def portal(runtime):
             ('notice', '새 소식', NULL);
     ''')
     runtime.gradle()
-    runtime.config('user-service', 'verify', 'spring.mail.host', '127.0.0.1')
+    runtime.config('user-service', 'verify', 'spring.mail.host', 'localhost')
     runtime.config('application', 'verify', 'egov.message', 'portal-routing-verify')
     runtime.env.update(EUREKA_USERNAME=runtime.user, EUREKA_PASSWORD=runtime.password,
                        SPRING_PROFILES_ACTIVE='verify', SPRING_CLOUD_CONFIG_FAIL_FAST='true',

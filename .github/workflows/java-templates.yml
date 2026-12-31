@@ -115,7 +115,7 @@ jobs:
           PROFILE
           done
           cat >> msa-config/config/user-service-verify.properties <<'PROFILE'
-          spring.mail.host=127.0.0.1
+          spring.mail.host=localhost
           spring.mail.port=1025
           spring.mail.username=runner
           spring.mail.password=${SMTP_PASS}
