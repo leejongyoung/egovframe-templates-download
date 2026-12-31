@@ -53,7 +53,8 @@ jobs:
           RABBITMQ_DEFAULT_PASS=$(openssl rand -hex 20)
           export RABBITMQ_DEFAULT_PASS
           docker run -d --name broker -p 127.0.0.1:5672:5672 \
-            -e RABBITMQ_DEFAULT_USER -e RABBITMQ_DEFAULT_PASS rabbitmq:4-alpine
+            -e RABBITMQ_DEFAULT_USER -e RABBITMQ_DEFAULT_PASS \
+            rabbitmq:4.4.2-alpine@sha256:8080b109cf21c965a4bc0015e93b1b64c07f435b1586a959990f7de742934b43
           export MYSQL_DATABASE=msaportal MYSQL_USER=reservation_test TZ=Asia/Seoul
           MYSQL_PASSWORD=$(openssl rand -hex 20)
           MYSQL_ROOT_PASSWORD=$(openssl rand -hex 20)
@@ -71,6 +72,7 @@ jobs:
             (cd "$service" && "${cmd[@]}" build)
           done
           docker exec broker rabbitmq-diagnostics -q ping
+          docker exec broker rabbitmq-diagnostics -q server_version
           docker exec -i database sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -u root' <<'SQL'
           CREATE DATABASE reservation CHARACTER SET utf8mb4;
           GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, REFERENCES, INDEX ON reservation.* TO 'reservation_test'@'%';
