@@ -50,7 +50,9 @@ class Runtime:
             errors = re.findall(r'\b[\w.]+(?:Error|Exception)\b', log)
             print(name, 'exit:', self.apps[name].poll(), 'started:', bool(re.search(r'Started \w+Application in', log)),
                   'errors:', sorted(set(errors))[:20])
-            for pattern in (r'Could not resolve placeholder \'([\w.\-]+)\'', r'Failed to bind properties under \'([\w.\-]+)\'',
+            for pattern in (r"Table '([\w.]+)' doesn't exist", r"Unknown column '([\w.]+)'", r"Column '([\w.]+)' cannot be null",
+                            r'at ([\w.]+\(CheckReservation.java:\d+\))', r'SQL Error: ([0-9]+, SQLState: \w+)',
+                            r'Could not resolve placeholder \'([\w.\-]+)\'', r'Failed to bind properties under \'([\w.\-]+)\'',
                             r'Unsupported class file major version (\d+)', r'No qualifying bean of type \'([\w.]+)\''):
                 for value in set(re.findall(pattern, log)):
                     print(name, value)
@@ -147,11 +149,51 @@ class Runtime:
         assert 'running' in connections.splitlines(), 'No running RabbitMQ connection'
         print('msa-config: UP, RabbitMQ connected, board-service test and default configuration verified')
 
+    def reservations(self):
+        from reservations import seed, events, mysql
+
+        seed()
+        self.gradle()
+        self.env.update(EUREKA_USERNAME=self.user, EUREKA_PASSWORD=self.password,
+                        SPRING_PROFILES_ACTIVE='verify', SPRING_CLOUD_CONFIG_FAIL_FAST='true',
+                        DB_USERNAME=os.environ['MYSQL_USER'], DB_PASSWORD=os.environ['MYSQL_PASSWORD'])
+        expected = set()
+        for port, kind in enumerate(['item', 'request', 'check'], 9110):
+            name = f'reserve-{kind}-service'
+            self.config(name, 'verify', 'egov.message', 'reservation-verify')
+            self.start('msa-' + name, port, '--eureka.instance.hostname=127.0.0.1')
+            expected.add((name.upper(), port))
+        for name, port in sorted(expected):
+            self.health(port)
+            self.wait(port, '/actuator/health-info', lambda r, b: r.status == 200
+                      and b'reservation-verify' in b and str(port).encode() in b, html=True)
+            print('RESERVE:', name, port, 'health UP, verify profile')
+        self.registry(expected, authenticated=True)
+        print('RESERVE: all three services registered in Eureka')
+        events()
+
+        log = Path('msa-reserve-check-service/readback.log')
+        self.logs['readback'] = log
+        with log.open('wb') as output:
+            process = subprocess.Popen(['java', '-Xmx512m', '-XX:ActiveProcessorCount=2', '-cp',
+                                        os.environ['CHECK_CLASSPATH'], 'CheckReservation', '--server.port=0'],
+                                       env=self.env, cwd='msa-reserve-check-service', stdout=output, stderr=subprocess.STDOUT)
+        self.apps['readback'] = process
+        self.stack.callback(self.stop, process)
+        result = process.wait(timeout=150)
+        for line in log.read_text(errors='replace').splitlines():
+            if line.startswith('RESERVE:') or 'java.lang.AssertionError:' in line:
+                print(line)
+        if result:
+            raise RuntimeError('Reservation database check failed')
+        assert mysql('SELECT reserve_id, reserve_status_id FROM reservation.reserve ORDER BY reserve_id') == 'first\tcancel\nlast\tapprove'
+        print('RESERVE: MySQL independently confirmed cancelled and approved rows')
+
 
 with ExitStack() as stack:
     runtime = Runtime(stack)
     try:
-        {'maven': runtime.maven, 'gradle': runtime.gradle}[sys.argv[1]]()
+        {'maven': runtime.maven, 'gradle': runtime.gradle, 'reservations': runtime.reservations}[sys.argv[1]]()
     except Exception:
         runtime.diagnostics()
         raise
