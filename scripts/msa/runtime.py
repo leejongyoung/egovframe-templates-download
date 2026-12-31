@@ -29,7 +29,7 @@ class Runtime:
         self.logs[name] = output
         # Spring AMQP 2.4 anonymous queues use queue_master_locator, rejected by RabbitMQ 4.4.
         # The bus broadcasts configuration changes, so each instance needs its own group.
-        options = (*options, f'--spring.cloud.stream.bindings.busConsumer-in-0.group={name}-{port}')
+        options = (*options, f'--spring.cloud.stream.bindings.springCloudBusInput.group={name}-{port}')
         with output.open('wb') as log:
             process = subprocess.Popen(['java', '-Xmx512m', '-XX:ActiveProcessorCount=2', '-jar',
                                         str(jar.relative_to(folder)), f'--server.port={port}', *options],
@@ -175,11 +175,12 @@ class Runtime:
             print('RESERVE:', name, port, 'health UP, verify profile')
         self.registry(expected, authenticated=True)
         print('RESERVE: all three services registered in Eureka')
-        queues = subprocess.check_output(['docker', 'exec', 'broker', 'rabbitmqctl', '-q',
-                                          'list_queues', 'name', 'consumers'], text=True)
-        for kind, port in [('item', 9110), ('request', 9111), ('check', 9112)]:
-            group = f'springCloudBus.msa-reserve-{kind}-service-{port}'
-            assert any(row.split() == [group, '1'] for row in queues.splitlines()), group
+        queues = json.loads(subprocess.check_output(['docker', 'exec', 'broker', 'rabbitmqctl', '-q',
+                                                     'list_queues', 'name', 'consumers', '--formatter', 'json']))
+        consumers = {q['name']: q['consumers'] for q in queues if q['name'].startswith('springCloudBus.')}
+        groups = {f'springCloudBus.msa-{name.lower()}-{port}': 1 for name, port in expected}
+        groups['springCloudBus.msa-config-8888'] = 1
+        assert consumers == groups, consumers
         print('RESERVE: dedicated Spring Cloud Bus queues with one consumer each')
         events()
 
@@ -188,7 +189,7 @@ class Runtime:
         with log.open('wb') as output:
             process = subprocess.Popen(['java', '-Xmx512m', '-XX:ActiveProcessorCount=2', '-cp',
                                         os.environ['CHECK_CLASSPATH'], 'CheckReservation', '--server.port=0',
-                                        '--spring.cloud.stream.bindings.busConsumer-in-0.group=reserve-readback'],
+                                        '--spring.cloud.stream.bindings.springCloudBusInput.group=reserve-readback'],
                                        env=self.env, cwd='msa-reserve-check-service', stdout=output, stderr=subprocess.STDOUT)
         self.apps['readback'] = process
         self.stack.callback(self.stop, process)
