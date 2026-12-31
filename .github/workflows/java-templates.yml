@@ -1,11 +1,7 @@
-name: Java template builds
-
+name: Published 4.3.2 web applications
 on:
   push:
-    branches: [main, 'ci/**']
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+    branches: [ci/verify-web-archives]
 
 permissions:
   contents: read
@@ -18,30 +14,35 @@ jobs:
       fail-fast: false
       matrix:
         java: [17, 21, 25]
-        build: [maven, gradle]
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: d99bf8aec08083ecb15068ec6b3399a991b779f9
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: probe
+          sparse-checkout: scripts
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-      - name: Set up Gradle for Boot 2.7 on JDK 25
-        if: matrix.build == 'gradle' && matrix.java == 25
-        uses: gradle/actions/setup-gradle@v5
-        with:
-          gradle-version: '8.14.9'
-          cache-disabled: true
-      - name: Download the published 4.3.2 archives
+      - name: Download the four published web projects
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v4.3.2 -R eGovFramework/egovframe-templates-download \
-            --pattern '*.zip' --pattern '*-pom.xml' --dir archives
-      - name: Build Maven templates
-        if: matrix.build == 'maven'
+          for name in egovframe-{boot-web,web,boot-batch-db-web,boot-batch-file-web}; do
+            gh release download v4.3.2 -R eGovFramework/egovframe-templates-download \
+              --pattern "$name.zip" --pattern "$name-pom.xml" --dir archives
+          done
+          gh api repos/eGovFramework/egovframe-templates-download/releases/tags/v4.3.2 \
+            --jq '.assets[] | select(.name|test("^egovframe-(boot-(batch-(db|file)-web|web)|web)(\\.zip|-pom\\.xml)$")) | "\(.digest[7:])  archives/\(.name)"' > checksums
+          test "$(wc -l < checksums)" -eq 8
+          sha256sum --check checksums
+      - name: Prepare and verify the published Maven projects
         run: |
+          mvn -version
           for pom in archives/*-pom.xml; do
             name=$(basename "$pom" -pom.xml)
             unzip -q "archives/$name.zip" -d "$name"
@@ -50,55 +51,53 @@ jobs:
               -e 's/###VERSION###/1.0.0/g' -e "s/###NAME###/$name/g" \
               -e 's|###URL###|https://example.org|g' "$name/pom.xml"
           done
-          unzip -q archives/egovframe-msa-common-components.zip -d egovframe-msa-common-components
           if [[ '${{ matrix.java }}' == 25 ]]; then
-            python3 scripts/prepare-maven.py egovframe-*/pom.xml egovframe-msa-common-components/*/pom.xml
+            python3 scripts/prepare-maven.py egovframe-*/pom.xml
           fi
           for pom in egovframe-*/pom.xml; do
-            echo "::group::$pom"
             mvn -B -ntp -f "$pom" verify -DskipTests=false
-            echo '::endgroup::'
           done
-      - name: Run packaged batch jobs and verify the exported customer credits
-        if: matrix.build == 'maven'
+          python3 -m pip install playwright==1.55.0
+          google-chrome --version
+      - name: Exercise the Boot web and batch JARs using Chrome
         run: |
-          (
-            cd egovframe-boot-batch-db-commandline
-            java -jar target/*.jar
-            java -jar target/*.jar /egovframework/batch/context-commandline.xml mybatisToDelimitedJob
-          )
-          (
-            cd egovframe-boot-batch-file-commandline
-            java -jar target/*.jar
-          )
-          python3 - <<'PY'
-          import csv
-          from decimal import Decimal
-          from pathlib import Path
-
-          for source, credits in [('db', [100050] * 4), ('file', [10, 20, 30, 40])]:
-              path = Path(f'egovframe-boot-batch-{source}-commandline/target/test-outputs/csvOutput.csv')
-              with path.open(newline='', encoding='utf-8') as output:
-                  rows = [(name, Decimal(credit)) for name, credit in csv.reader(output)]
-              expected = [(f'customer{i}', credit + 5) for i, credit in enumerate(credits, 1)]
-              if rows != expected:
-                  raise SystemExit(f'{path}: expected {expected}, got {rows}')
-              print(f'{source}: {len(rows)} customer credits verified')
-          PY
-      - name: Build Gradle services
-        if: matrix.build == 'gradle'
-        run: |
-          unzip -q archives/egovframe-msa-portal-backend.zip -d backend
-          cmd=(bash gradlew)
-          if [[ '${{ matrix.java }}' == 25 ]]; then
-            cmd=(gradle -I "$PWD/scripts/jdk25.gradle")
-          fi
-          for service in backend/*/build.gradle; do
-            echo "::group::$service"
+          for app in egovframe-boot-{web,batch-db-web,batch-file-web}; do
             (
-              cd "$(dirname "$service")"
-              "${cmd[@]}" build
-              java -Djarmode=layertools -jar build/libs/*.jar list | grep -Fx application
+              cd "$app"
+              java -jar target/*.jar --server.address=127.0.0.1 --server.port=8080 > server.log 2>&1 &
+              pid=$!
+              trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+              path=/
+              if [[ $app == *batch* ]]; then path=/batchList.do; fi
+              curl -fsS --retry 12 --retry-connrefused --retry-delay 2 --max-time 25 \
+                "http://127.0.0.1:8080$path" -o /dev/null
+              python3 ../probe/scripts/release-web.py "$app"
             )
-            echo '::endgroup::'
           done
+      - name: Deploy Classic WAR on Tomcat 9 and exercise it using Chrome
+        if: ${{ !cancelled() && hashFiles('egovframe-web/target/*.war') != '' }}
+        run: |
+          cd egovframe-web
+          cp target/*.war "$RUNNER_TEMP/ROOT.war"
+          docker run -d --name classic -p 127.0.0.1:8080:8080 \
+            -v "$RUNNER_TEMP/ROOT.war:/usr/local/tomcat/webapps/ROOT.war:ro" \
+            tomcat:9.0-jdk${{ matrix.java }}-temurin
+          docker exec classic java -version
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 25 \
+            http://127.0.0.1:8080/ -o /dev/null
+          python3 ../probe/scripts/release-web.py egovframe-web
+      - name: Identify failed startup or rendering
+        if: failure()
+        run: |
+          for file in egovframe-*/server.log; do
+            grep -E 'ERROR|Caused by:|Exception|Started Egov' "$file" | tail -20
+          done
+          if docker inspect classic > /dev/null 2>&1; then
+            docker logs classic 2>&1 | tail -70
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: web-${{ matrix.java }}
+          path: egovframe-*.png
+          if-no-files-found: error
