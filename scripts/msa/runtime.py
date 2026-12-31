@@ -122,14 +122,26 @@ class Runtime:
         services = {'EgovMain': 9101, 'EgovLogin': 9102, 'GatewayServer': 9000,
                     'EgovAuthor': 9103, 'EgovBoard': 9104, 'EgovCmmnCode': 9105,
                     'EgovLoginPolicy': 9106, 'EgovQuestionnaire': 9107, 'EgovSearch': 9108}
+        search_config = Path('EgovSearch-Config/config/searchConfig.json').resolve(strict=True)
         for app, port in services.items():
-            self.start(app, port, '--eureka.instance.hostname=127.0.0.1', '--eureka.instance.ip-address=127.0.0.1')
+            options = ['--eureka.instance.hostname=127.0.0.1', '--eureka.instance.ip-address=127.0.0.1']
+            if app == 'EgovSearch':
+                options.extend([f'--app.search-config-path={search_config}',
+                                '--logging.level.egovframework.com.config.ConfigUtils=DEBUG'])
+            self.start(app, port, *options)
         self.registry({(name.upper(), port) for name, port in services.items()})
         print('EurekaServer: all nine clients registered UP on expected ports')
         for name, port in services.items():
-            if name not in ('EgovMain', 'EgovLogin', 'GatewayServer'):
-                self.health(port)
-                print(f'COMPONENT: {name} health UP on {port}')
+            if name in ('EgovMain', 'EgovLogin', 'GatewayServer'):
+                continue
+            # Direct requests without the gateway must go to the forbidden page, not expose health JSON.
+            self.wait(port, '/actuator/health', lambda r, _: r.status == 302 and
+                      urlsplit(r.getheader('Location')).path == '/error/403.html')
+            print(f'COMPONENT: {name} on {port} redirected to /error/403.html')
+        search_log = self.logs['EgovSearch'].read_text()
+        for key in ('stopTagsPath', 'synonymsPath', 'dictionaryRulesPath'):
+            assert f'최종 {key}:' in search_log, f'Missing EgovSearch config entry: {key}'
+        print('EgovSearch: packaged search configuration loaded')
         queues = json.loads(subprocess.check_output(['docker', 'exec', 'broker', 'rabbitmqctl', '-q',
                                                      'list_queues', 'name', 'consumers', '--formatter', 'json']))
         assert any(q['name'] == 'board-topic.search-service' and q['consumers'] == 1 for q in queues), queues
