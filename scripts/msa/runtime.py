@@ -25,8 +25,10 @@ class Runtime:
         jar, = (folder / 'target').glob('*.jar')
         output = folder / 'startup.log'
         self.logs[name] = output
+        # EgovSearch loads the 440 MB ONNX model during bean initialization.
+        heap = '-Xmx2g' if name == 'EgovSearch' else '-Xmx320m'
         with output.open('wb') as log:
-            process = subprocess.Popen(['java', '-Xmx320m', '-XX:ActiveProcessorCount=2', '-jar',
+            process = subprocess.Popen(['java', heap, '-XX:ActiveProcessorCount=2', '-jar',
                                         str(jar.relative_to(folder)), f'--server.port={port}', *options],
                                        cwd=folder, env=self.env, stdout=log, stderr=subprocess.STDOUT)
         self.apps[name] = process
