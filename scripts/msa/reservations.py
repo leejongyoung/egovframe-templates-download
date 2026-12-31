@@ -4,8 +4,6 @@ from pathlib import Path
 import subprocess
 import time
 
-import pika
-
 
 def mysql(query):
     return subprocess.check_output(['docker', 'exec', '-i', 'database', 'sh', '-c',
@@ -27,6 +25,7 @@ def seed():
 
 
 def exercise(channel, key, quantity, approved, remaining):
+    import pika
     mysql(f'''INSERT INTO reservation.reserve(reserve_id,reserve_item_id,location_id,category_id,reserve_qty,
                 reserve_purpose_content,reserve_start_date,reserve_end_date,reserve_status_id)
               VALUES('{key}',51,1,'education',{quantity},'교육 신청','2027-01-11 09:00:00','2027-01-11 11:00:00','request');''')
@@ -54,6 +53,7 @@ def exercise(channel, key, quantity, approved, remaining):
 
 
 def events():
+    import pika
     login = pika.PlainCredentials(os.environ['RABBITMQ_DEFAULT_USER'], os.environ['RABBITMQ_DEFAULT_PASS'])
     with pika.BlockingConnection(pika.ConnectionParameters('127.0.0.1', credentials=login)) as connection:
         channel = connection.channel()

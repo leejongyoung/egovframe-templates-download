@@ -31,7 +31,10 @@ class Runtime:
         # The bus broadcasts configuration changes, so each instance needs its own group.
         options = (*options, f'--spring.cloud.stream.bindings.springCloudBusInput.group={name}-{port}')
         with output.open('wb') as log:
-            process = subprocess.Popen(['java', '-Xmx512m', '-XX:ActiveProcessorCount=2', '-jar',
+            jvm = ['java', '-Xmx384m', '-XX:ActiveProcessorCount=2']
+            if name == 'msa-user-service':
+                jvm.append(f"-Djavax.net.ssl.trustStore={os.environ['RUNNER_TEMP']}/smtp/trust.jks")
+            process = subprocess.Popen([*jvm, '-jar',
                                         str(jar.relative_to(folder)), f'--server.port={port}', *options],
                                        cwd=folder, env=self.env, stdout=log, stderr=subprocess.STDOUT)
         self.apps[name] = process
@@ -53,6 +56,8 @@ class Runtime:
             errors = re.findall(r'\b[\w.]+(?:Error|Exception)\b', log)
             if 'queue_master_locator' in log:
                 print(name, 'deprecated RabbitMQ queue_master_locator rejected')
+            for failure in set(re.findall(r'Caused by: ([\w.]+(?:Exception|Error))', log)):
+                print(name, 'cause:', failure)
             print(name, 'exit:', self.apps[name].poll(), 'started:', bool(re.search(r'Started \w+Application in', log)),
                   'errors:', sorted(set(errors))[:20])
             for pattern in (r"Table '([\w.]+)' doesn't exist", r"Unknown column '([\w.]+)'", r"Column '([\w.]+)' cannot be null",
@@ -154,6 +159,18 @@ class Runtime:
         assert 'running' in connections.splitlines(), 'No running RabbitMQ connection'
         print('msa-config: UP, RabbitMQ connected, board-service test and default configuration verified')
 
+    def check_bus(self, expected):
+        queues = json.loads(subprocess.check_output(['docker', 'exec', 'broker', 'rabbitmqctl', '-q',
+                                                     'list_queues', 'name', 'consumers', '--formatter', 'json']))
+        consumers = {q['name']: q['consumers'] for q in queues if q['name'].startswith('springCloudBus.')}
+        groups = {f'springCloudBus.msa-{name.lower()}-{port}': 1 for name, port in expected}
+        groups['springCloudBus.msa-config-8888'] = 1
+        assert consumers == groups, consumers
+
+    def portal(self):
+        from portal import portal
+        portal(self)
+
     def reservations(self):
         from reservations import seed, events, mysql
 
@@ -175,12 +192,7 @@ class Runtime:
             print('RESERVE:', name, port, 'health UP, verify profile')
         self.registry(expected, authenticated=True)
         print('RESERVE: all three services registered in Eureka')
-        queues = json.loads(subprocess.check_output(['docker', 'exec', 'broker', 'rabbitmqctl', '-q',
-                                                     'list_queues', 'name', 'consumers', '--formatter', 'json']))
-        consumers = {q['name']: q['consumers'] for q in queues if q['name'].startswith('springCloudBus.')}
-        groups = {f'springCloudBus.msa-{name.lower()}-{port}': 1 for name, port in expected}
-        groups['springCloudBus.msa-config-8888'] = 1
-        assert consumers == groups, consumers
+        self.check_bus(expected)
         print('RESERVE: dedicated Spring Cloud Bus queues with one consumer each')
         events()
 
@@ -206,7 +218,8 @@ class Runtime:
 with ExitStack() as stack:
     runtime = Runtime(stack)
     try:
-        {'maven': runtime.maven, 'gradle': runtime.gradle, 'reservations': runtime.reservations}[sys.argv[1]]()
+        {'maven': runtime.maven, 'gradle': runtime.gradle, 'reservations': runtime.reservations,
+         'portal': runtime.portal}[sys.argv[1]]()
     except Exception:
         runtime.diagnostics()
         raise
