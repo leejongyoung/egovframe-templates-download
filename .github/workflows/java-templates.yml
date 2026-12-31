@@ -1,7 +1,7 @@
-name: Published 4.3.2 MSA runtime
+name: Published 4.3.2 common components runtime
 on:
   push:
-    branches: [ci/verify-msa-runtime]
+    branches: [ci/verify-common-runtime]
 
 permissions:
   contents: read
@@ -14,7 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         java: [17, 21, 25]
-        build: [maven, gradle]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -29,16 +28,10 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-      - name: Set up Gradle for Boot 2.7 on JDK 25
-        if: matrix.build == 'gradle' && matrix.java == 25
-        uses: gradle/actions/setup-gradle@v5
-        with:
-          gradle-version: '8.14.9'
-          cache-disabled: true
       - name: Download and verify the selected 4.3.2 archive
         env:
           GH_TOKEN: ${{ github.token }}
-          ARCHIVE: ${{ matrix.build == 'maven' && 'egovframe-msa-common-components.zip' || 'egovframe-msa-portal-backend.zip' }}
+          ARCHIVE: egovframe-msa-common-components.zip
         run: |
           java -version
           repo=eGovFramework/egovframe-templates-download
@@ -47,40 +40,26 @@ jobs:
             jq -er --arg name "$ARCHIVE" '.assets[] | select(.name==$name) | "\(.digest[7:])  \(.name)"' |
             sha256sum --check
           unzip -q "$ARCHIVE" -d backend
-      - name: Package and run the common component chain
-        if: matrix.build == 'maven'
+      - name: Package and start all eleven common component servers
         working-directory: backend
         run: |
           if [[ '${{ matrix.java }}' == 25 ]]; then
             python3 ../scripts/prepare-maven.py pom.xml */pom.xml
           fi
-          mvn -B -ntp -pl EurekaServer,ConfigServer,GatewayServer,EgovMain,EgovLogin -am verify -DskipTests=false
-          unzip -p ConfigServer/target/ConfigServer.jar 'BOOT-INF/lib/hsqldb-*.jar' > "$RUNNER_TEMP/hsqldb.jar"
-          export HSQL_JAR="$RUNNER_TEMP/hsqldb.jar"
-          docker run -d --name redis -p 127.0.0.1:6379:6379 redis:7-alpine
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-          python3 -u ../probe/scripts/msa/runtime.py maven
-      - uses: actions/upload-artifact@v4
-        if: matrix.build == 'maven'
-        with:
-          name: gateway-${{ matrix.java }}
-          path: backend/landing.png
-          if-no-files-found: error
-      - name: Package the portal servers and run with RabbitMQ
-        if: matrix.build == 'gradle'
-        working-directory: backend
-        run: |
+          mvn -B -ntp verify -DskipTests=false
           export RABBITMQ_DEFAULT_USER=runner
           RABBITMQ_DEFAULT_PASS=$(openssl rand -hex 20)
           export RABBITMQ_DEFAULT_PASS
           docker run -d --name broker -p 127.0.0.1:5672:5672 \
-            -e RABBITMQ_DEFAULT_USER -e RABBITMQ_DEFAULT_PASS rabbitmq:4-alpine
-          cmd=(bash gradlew)
-          if [[ '${{ matrix.java }}' == 25 ]]; then
-            cmd=(gradle -I "$GITHUB_WORKSPACE/scripts/jdk25.gradle")
-          fi
-          for service in msa-config msa-discovery; do
-            (cd "$service" && "${cmd[@]}" build)
-          done
-          docker exec broker rabbitmq-diagnostics -q ping
-          python3 -u ../probe/scripts/msa/runtime.py gradle
+            -e RABBITMQ_DEFAULT_USER -e RABBITMQ_DEFAULT_PASS \
+            rabbitmq:4.4.2-alpine@sha256:8080b109cf21c965a4bc0015e93b1b64c07f435b1586a959990f7de742934b43
+          unzip -p ConfigServer/target/ConfigServer.jar 'BOOT-INF/lib/hsqldb-*.jar' > "$RUNNER_TEMP/hsqldb.jar"
+          export HSQL_JAR="$RUNNER_TEMP/hsqldb.jar"
+          docker run -d --name redis -p 127.0.0.1:6379:6379 redis:7-alpine
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          python3 -u ../probe/scripts/msa/runtime.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gateway-${{ matrix.java }}
+          path: backend/landing.png
+          if-no-files-found: error
