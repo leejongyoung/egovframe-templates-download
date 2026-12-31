@@ -30,11 +30,13 @@ Java 프로젝트 ZIP 18종은 별도 사본에서 Boot 4.1.4와 4.2.1로 빌드
 
 별도 클러스터 검사에서는 같은 Docker 호스트의 RabbitMQ 노드 3개에 포털 큐 14개를 복제합니다. 서비스별 Cloud Bus, 첨부파일, 예약 신청·결과와 실패 큐, 미수신 응답 큐의 복제 로그를 대조합니다. 연결된 리더를 강제 종료하고 앱 재시작 없이 승인 응답 수신과 새 예약·취소를 확인합니다. 노드가 복귀한 뒤에는 소비자를 종료하고 모든 큐에 식별용 메시지를 넣어 다시 리더를 잃어도 원래 응답과 메시지가 보존되는지 확인합니다.
 
+`--portal-menu`는 이어서 브로커 통신망만 1대와 2대로 나눠 다수 쪽에서만 발행 성공 확인을 받는지 검사합니다. 소수 쪽 브로커를 명시적으로 재합류시킨 뒤 노드 2개를 함께 종료합니다. 한 대만으로는 성공 확인이 없고 두 대가 되면 다시 발행할 수 있는지, 복구 후 전체 큐에 확인된 메시지 42개가 순서대로 한 번씩 남아 있는지 대조합니다. 미확인 메시지의 실제 도착 건수도 따로 기록합니다. 이 검사에는 `gw-priority`를 지원하는 Docker Engine 28 이상이 필요합니다.
+
 브라우저 확인에는 Python 3.11 이상·Gradle 9.9.4·Docker·`patch`·`htpasswd`(Ubuntu의 `apache2-utils`)·Node.js 24.24.0이 필요합니다. 아래의 `--serve-portal`에서는 서비스를 강제 종료하지 않습니다. 새로 복제한 저장소 루트에서 실행하세요.
 
 ```sh
-for file in boot_msa.py portal_stack.py portal_recovery.py portal_disaster.py portal_online.py portal_cluster.py ReplayReservations.java reservation.patch ReserveItemClientConfig.java ReservationOutbox.java; do
-  curl -fsSL "https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/2a7402582ce449eac8abed443c0a1cb806cf21df/.github/ci/$file" -o "$file"
+for file in boot_msa.py portal_stack.py portal_recovery.py portal_disaster.py portal_online.py portal_cluster.py ReplayReservations.java QuorumProbe.java reservation.patch ReserveItemClientConfig.java ReservationOutbox.java; do
+  curl -fsSL "https://raw.githubusercontent.com/leejongyoung/egovframe-eclipse-plugins/22e7a6e9585422821d3a601671afa58d43a34d4a/.github/ci/$file" -o "$file"
 done
 gh release download v4.3.2 -R eGovFramework/egovframe-templates-download --pattern 'egovframe-msa-portal-*.zip' --dir archives
 (cd archives && sha256sum --check --ignore-missing ../scripts/v4.3.2.sha256)

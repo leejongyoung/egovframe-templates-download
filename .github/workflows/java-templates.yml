@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: leejongyoung/egovframe-eclipse-plugins
-          ref: 2a7402582ce449eac8abed443c0a1cb806cf21df
+          ref: 22e7a6e9585422821d3a601671afa58d43a34d4a
           path: generators
           persist-credentials: false
           sparse-checkout: |
