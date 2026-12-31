@@ -58,6 +58,7 @@ jobs:
             mvn -B -ntp -f "$pom" verify -DskipTests=false
           done
           python3 -m pip install playwright==1.55.0
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
           google-chrome --version
       - name: Exercise the Boot web and batch JARs using Chrome
         run: |
