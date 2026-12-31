@@ -50,7 +50,9 @@ class Runtime:
             errors = re.findall(r'\b[\w.]+(?:Error|Exception)\b', log)
             print(name, 'exit:', self.apps[name].poll(), 'started:', bool(re.search(r'Started \w+Application in', log)),
                   'errors:', sorted(set(errors))[:20])
-            for pattern in (r'Could not resolve placeholder \'([\w.\-]+)\'', r'Failed to bind properties under \'([\w.\-]+)\'',
+            for pattern in (r"Table '([\w.]+)' doesn't exist", r"Unknown column '([\w.]+)'", r"Column '([\w.]+)' cannot be null",
+                            r'at ([\w.]+\(BoardRoundTrip.java:\d+\))', r'SQL Error: ([0-9]+, SQLState: \w+)',
+                            r'Could not resolve placeholder \'([\w.\-]+)\'', r'Failed to bind properties under \'([\w.\-]+)\'',
                             r'Unsupported class file major version (\d+)', r'No qualifying bean of type \'([\w.]+)\''):
                 for value in set(re.findall(pattern, log)):
                     print(name, value)
@@ -147,11 +149,44 @@ class Runtime:
         assert 'running' in connections.splitlines(), 'No running RabbitMQ connection'
         print('msa-config: UP, RabbitMQ connected, board-service test and default configuration verified')
 
+    def board(self):
+        self.gradle()
+        self.config('board-service', 'verify', 'egov.message', 'board-mysql-verify')
+        self.env.update(EUREKA_USERNAME=self.user, EUREKA_PASSWORD=self.password,
+                        SPRING_PROFILES_ACTIVE='verify', SPRING_CLOUD_CONFIG_FAIL_FAST='true')
+        log = Path('msa-board-service/roundtrip.log')
+        self.logs['roundtrip'] = log
+        with log.open('wb') as output:
+            process = subprocess.Popen(['java', '-Xmx640m', '-XX:ActiveProcessorCount=2', '-cp',
+                                        os.environ['BOARD_CLASSPATH'], 'BoardRoundTrip'],
+                                       env=self.env, cwd='msa-board-service', stdout=output, stderr=subprocess.STDOUT)
+        self.apps['roundtrip'] = process
+        self.stack.callback(self.stop, process)
+        result = process.wait(timeout=150)
+        for line in log.read_text(errors='replace').splitlines():
+            if line.startswith('BOARD:') or 'java.lang.AssertionError:' in line:
+                print(line)
+        if result:
+            raise RuntimeError('Board service transaction check failed')
+        del self.apps['roundtrip'], self.logs['roundtrip']
+
+        self.start('msa-board-service', 9103, '--eureka.instance.hostname=127.0.0.1')
+        self.health(9103)
+        self.registry({('BOARD-SERVICE', 9103)}, authenticated=True)
+        self.wait(9103, '/actuator/health-info', lambda r, b: r.status == 200
+                  and b'GET Board Service on' in b and b'board-mysql-verify' in b and b'9103' in b, html=True)
+        query = 'SELECT board_name, upload_limit_size FROM board ORDER BY board_no'
+        output = subprocess.check_output(['docker', 'exec', 'database', 'sh', '-c',
+            'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql --default-character-set=utf8mb4 -N -B -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "$1"',
+            'mysql', query], text=True)
+        assert output.splitlines() == ['공지 수정\t2097152', '공지 둘\t1048576', '공지 셋\t1048576']
+        print('BOARD: packaged JAR UP in Eureka, health-info and 3 committed MySQL rows verified after restart')
+
 
 with ExitStack() as stack:
     runtime = Runtime(stack)
     try:
-        {'maven': runtime.maven, 'gradle': runtime.gradle}[sys.argv[1]]()
+        {'maven': runtime.maven, 'gradle': runtime.gradle, 'board': runtime.board}[sys.argv[1]]()
     except Exception:
         runtime.diagnostics()
         raise

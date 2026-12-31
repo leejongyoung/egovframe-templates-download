@@ -1,7 +1,7 @@
-name: Published 4.3.2 MSA runtime
+name: Published 4.3.2 board service with MySQL
 on:
   push:
-    branches: [ci/verify-msa-runtime]
+    branches: [ci/verify-board-mysql]
 
 permissions:
   contents: read
@@ -14,7 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         java: [17, 21, 25]
-        build: [maven, gradle]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -30,7 +29,7 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
       - name: Set up Gradle for Boot 2.7 on JDK 25
-        if: matrix.build == 'gradle' && matrix.java == 25
+        if: matrix.java == 25
         uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.14.9'
@@ -38,7 +37,7 @@ jobs:
       - name: Download and verify the selected 4.3.2 archive
         env:
           GH_TOKEN: ${{ github.token }}
-          ARCHIVE: ${{ matrix.build == 'maven' && 'egovframe-msa-common-components.zip' || 'egovframe-msa-portal-backend.zip' }}
+          ARCHIVE: egovframe-msa-portal-backend.zip
         run: |
           java -version
           repo=eGovFramework/egovframe-templates-download
@@ -47,27 +46,7 @@ jobs:
             jq -er --arg name "$ARCHIVE" '.assets[] | select(.name==$name) | "\(.digest[7:])  \(.name)"' |
             sha256sum --check
           unzip -q "$ARCHIVE" -d backend
-      - name: Package and run the common component chain
-        if: matrix.build == 'maven'
-        working-directory: backend
-        run: |
-          if [[ '${{ matrix.java }}' == 25 ]]; then
-            python3 ../scripts/prepare-maven.py pom.xml */pom.xml
-          fi
-          mvn -B -ntp -pl EurekaServer,ConfigServer,GatewayServer,EgovMain,EgovLogin -am verify -DskipTests=false
-          unzip -p ConfigServer/target/ConfigServer.jar 'BOOT-INF/lib/hsqldb-*.jar' > "$RUNNER_TEMP/hsqldb.jar"
-          export HSQL_JAR="$RUNNER_TEMP/hsqldb.jar"
-          docker run -d --name redis -p 127.0.0.1:6379:6379 redis:7-alpine
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-          python3 -u ../probe/scripts/msa/runtime.py maven
-      - uses: actions/upload-artifact@v4
-        if: matrix.build == 'maven'
-        with:
-          name: gateway-${{ matrix.java }}
-          path: backend/landing.png
-          if-no-files-found: error
-      - name: Package the portal servers and run with RabbitMQ
-        if: matrix.build == 'gradle'
+      - name: Build and run the packaged board service with MySQL and RabbitMQ
         working-directory: backend
         run: |
           export RABBITMQ_DEFAULT_USER=runner
@@ -75,12 +54,34 @@ jobs:
           export RABBITMQ_DEFAULT_PASS
           docker run -d --name broker -p 127.0.0.1:5672:5672 \
             -e RABBITMQ_DEFAULT_USER -e RABBITMQ_DEFAULT_PASS rabbitmq:4-alpine
+          export MYSQL_DATABASE=msaportal MYSQL_USER=boardcheck
+          MYSQL_PASSWORD=$(openssl rand -hex 20)
+          export MYSQL_PASSWORD
+          docker run -d --name database -p 127.0.0.1:3306:3306 \
+            -e MYSQL_DATABASE -e MYSQL_USER -e MYSQL_PASSWORD -e MYSQL_RANDOM_ROOT_PASSWORD=yes \
+            mysql:8.4 --character-set-server=utf8mb4
           cmd=(bash gradlew)
           if [[ '${{ matrix.java }}' == 25 ]]; then
             cmd=(gradle -I "$GITHUB_WORKSPACE/scripts/jdk25.gradle")
           fi
-          for service in msa-config msa-discovery; do
+          for service in msa-config msa-discovery msa-board-service; do
             (cd "$service" && "${cmd[@]}" build)
           done
           docker exec broker rabbitmq-diagnostics -q ping
-          python3 -u ../probe/scripts/msa/runtime.py gradle
+          docker exec database mysqladmin ping --silent
+          unzip -q msa-board-service/build/libs/*.jar 'BOOT-INF/*' -d probe-classes
+          classpath="$PWD/probe-classes/BOOT-INF/classes:$PWD/probe-classes/BOOT-INF/lib/*"
+          javac -proc:none --release 17 -encoding UTF-8 -cp "$classpath" -d probe-classes \
+            ../probe/scripts/msa/BoardRoundTrip.java
+          export BOARD_CLASSPATH="$PWD/probe-classes:$classpath"
+          cat > msa-config/config/board-service-verify.properties <<'PROFILE'
+          egov.message=board-mysql-verify
+          spring.jpa.hibernate.ddl-auto=update
+          spring.datasource.url=jdbc:mysql://127.0.0.1:3306/msaportal?serverTimezone=Asia/Seoul
+          spring.datasource.username=${MYSQL_USER}
+          spring.datasource.password=${MYSQL_PASSWORD}
+          spring.rabbitmq.username=${RABBITMQ_DEFAULT_USER}
+          spring.rabbitmq.password=${RABBITMQ_DEFAULT_PASS}
+          eureka.client.service-url.defaultZone=http://${EUREKA_USERNAME}:${EUREKA_PASSWORD}@127.0.0.1:8761/eureka/
+          PROFILE
+          python3 -u ../probe/scripts/msa/runtime.py board
