@@ -40,6 +40,18 @@ jobs:
             jq -er --arg name "$ARCHIVE" '.assets[] | select(.name==$name) | "\(.digest[7:])  \(.name)"' |
             sha256sum --check
           unzip -q "$ARCHIVE" -d backend
+      - name: Supply the Korean embedding model referenced by the EgovSearch guide
+        run: |
+          model="$HOME/EgovSearch-Config/model"
+          cp -R backend/EgovSearch-Config "$HOME/"
+          mkdir "$model"
+          cd "$model"
+          repo=https://huggingface.co/jhgan/ko-sroberta-multitask/resolve/8fca7c9c98c26599be0e14b9916b11a756a26f19
+          curl -fsSL --max-time 180 -O "$repo/onnx/model.onnx" -O "$repo/tokenizer.json"
+          sha256sum --check <<'HASHES'
+          7be16ea0c18832a44735dd4573109a54e7bf3df4677f83be35cff35f53b8a55b  model.onnx
+          70f194d3bd8fc273ee0bca77b49404c6230ebaca2cfe0af04d6b82964e054660  tokenizer.json
+          HASHES
       - name: Package and start all eleven common component servers
         working-directory: backend
         run: |
@@ -47,6 +59,10 @@ jobs:
             python3 ../scripts/prepare-maven.py pom.xml */pom.xml
           fi
           mvn -B -ntp verify -DskipTests=false
+          lib="$RUNNER_TEMP/search"
+          unzip -q EgovSearch/target/EgovSearch.jar 'BOOT-INF/lib/*.jar' -d "$lib"
+          java -cp "$lib/BOOT-INF/lib/*" ../probe/scripts/msa/CheckEmbedding.java \
+            "$HOME/EgovSearch-Config/model/model.onnx" "$HOME/EgovSearch-Config/model/tokenizer.json"
           export RABBITMQ_DEFAULT_USER=runner
           RABBITMQ_DEFAULT_PASS=$(openssl rand -hex 20)
           export RABBITMQ_DEFAULT_PASS

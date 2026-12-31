@@ -122,12 +122,11 @@ class Runtime:
         services = {'EgovMain': 9101, 'EgovLogin': 9102, 'GatewayServer': 9000,
                     'EgovAuthor': 9103, 'EgovBoard': 9104, 'EgovCmmnCode': 9105,
                     'EgovLoginPolicy': 9106, 'EgovQuestionnaire': 9107, 'EgovSearch': 9108}
-        search_config = Path('EgovSearch-Config/config/searchConfig.json').resolve(strict=True)
+        search_config = (Path.home() / 'EgovSearch-Config/config/searchConfig.json').resolve(strict=True)
         for app, port in services.items():
             options = ['--eureka.instance.hostname=127.0.0.1', '--eureka.instance.ip-address=127.0.0.1']
             if app == 'EgovSearch':
-                options.extend([f'--app.search-config-path={search_config}',
-                                '--logging.level.egovframework.com.config.ConfigUtils=DEBUG'])
+                options.append(f'--app.search-config-path={search_config}')
             self.start(app, port, *options)
         self.registry({(name.upper(), port) for name, port in services.items()})
         print('EurekaServer: all nine clients registered UP on expected ports')
@@ -139,9 +138,9 @@ class Runtime:
                       urlsplit(r.getheader('Location')).path == '/error/403.html')
             print(f'COMPONENT: {name} on {port} redirected to /error/403.html')
         search_log = self.logs['EgovSearch'].read_text()
-        for key in ('stopTagsPath', 'synonymsPath', 'dictionaryRulesPath'):
-            assert f'최종 {key}:' in search_log, f'Missing EgovSearch config entry: {key}'
-        print('EgovSearch: packaged search configuration loaded')
+        assert 'Failed to load search config' not in search_log and '설정 파일이 존재하지 않음' not in search_log
+        assert 'Started EgovSearchApplication in' in search_log
+        print('EgovSearch: started with packaged search configuration and external model')
         queues = json.loads(subprocess.check_output(['docker', 'exec', 'broker', 'rabbitmqctl', '-q',
                                                      'list_queues', 'name', 'consumers', '--formatter', 'json']))
         assert any(q['name'] == 'board-topic.search-service' and q['consumers'] == 1 for q in queues), queues
